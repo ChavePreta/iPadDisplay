@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="iPad Display">
+<title>iPad Display</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #000; color: #ccc;
+    font: 16px -apple-system, Helvetica, Arial, sans-serif;
+    -webkit-user-select: none; -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: rgba(0,0,0,0);
+  }
+  #screen {
+    position: absolute; left: 0; top: 0; width: 100%; height: 100%;
+    object-fit: contain; display: block;
+  }
+  #status {
+    position: absolute; left: 0; right: 0; top: 40%;
+    text-align: center; padding: 0 24px; line-height: 1.5;
+  }
+  #status small { color: #888; }
+  #panel {
+    display: none; position: absolute; right: 12px; top: 12px; width: 300px;
+    background: rgba(28,28,30,0.94); color: #eee; border-radius: 12px; padding: 14px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+  }
+  #panel h3 { margin: 0 0 8px 0; font-size: 17px; }
+  #panel .row { margin: 10px 0; }
+  #panel .label { color: #999; font-size: 13px; margin-bottom: 4px; }
+  #panel button {
+    font-size: 16px; padding: 9px 14px; margin: 2px 4px 2px 0; border: 0; border-radius: 8px;
+    background: #3a3a3c; color: #fff; -webkit-appearance: none;
+  }
+  #panel button.on { background: #0a84ff; }
+  #stats { font-size: 13px; color: #aaa; }
+  #hint { font-size: 12px; color: #777; margin-top: 8px; }
+</style>
+</head>
+<body>
+<img id="screen" alt="">
+<div id="status">Connecting…</div>
+<div id="panel">
+  <h3>iPad Display</h3>
+  <div id="stats">—</div>
+  <div class="row">
+    <div class="label">Image quality</div>
+    <button id="qDown">−</button>
+    <span id="qVal">60%</span>
+    <button id="qUp">+</button>
+  </div>
+  <div class="row">
+    <div class="label">Resolution</div>
+    <button id="s1">Normal</button>
+    <button id="s2">Retina</button>
+  </div>
+  <div class="row">
+    <div class="label">Orientation</div>
+    <button id="oL">Landscape</button>
+    <button id="oP">Portrait</button>
+  </div>
+  <div class="row">
+    <div class="label">Two-finger scrolling</div>
+    <button id="invert">Invert</button>
+  </div>
+  <div class="row"><button id="close">Close</button></div>
+  <div id="hint">Tap with 3 fingers to open or close this panel.<br>
+    Tap = click · Drag = drag · Hold = right-click · 2 fingers = scroll</div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  // ---------- helpers ----------
+  function $(id) { return document.getElementById(id); }
+
+  function parseQuery(qs) {
+    var out = {}, parts = qs.replace(/^\?/, '').split('&'), i, kv;
+    for (i = 0; i < parts.length; i++) {
+      if (!parts[i]) { continue; }
+      kv = parts[i].split('=');
+      out[decodeURIComponent(kv[0])] = decodeURIComponent(kv[1] || '');
+    }
+    return out;
+  }
+
+  function load(key, def) {
+    try {
+      var v = window.localStorage.getItem('md_' + key);
+      return v === null ? def : v;
+    } catch (e) { return def; }
+  }
+
+  function save(key, value) {
+    try { window.localStorage.setItem('md_' + key, String(value)); } catch (e) { /* private browsing */ }
+  }
+
+  // ---------- state ----------
+  var query = parseQuery(window.location.search);
+  var token = query.k || '';
+  var wsPort = query.ws || String(parseInt(window.location.port || '80', 10) + 1);
+
+  var img = $('screen');
+  var statusEl = $('status');
+  var panel = $('panel');
+
+  var settings = {
+    q: parseFloat(load('q', '0.6')) || 0.6,
+    s: parseInt(load('s', '1'), 10) === 2 ? 2 : 1,
+    invert: load('invert', '0') === '1'
+  };
+
+  var ws = null;
+  var connected = false;
+  var currentURL = null;
+  var frameCount = 0, byteCount = 0;
+  var lastFrameSize = 0;
+  var orientation = 'landscape';
+
+  function setStatus(html) {
+    statusEl.innerHTML = html;
+    statusEl.style.display = html ? 'block' : 'none';
+  }
+
+  function send(obj) {
+    if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); }
+  }
+
+  // ---------- connection ----------
+  function connect() {
+    if (!token) {
+      setStatus('This address has no access code.<br><small>Open the full address from the iPad Display menu on the Mac.</small>');
+      return;
+    }
+    setStatus('Connecting to the Mac…');
+    try {
+      ws = new WebSocket('ws://' + window.location.hostname + ':' + wsPort + '/');
+    } catch (e) {
+      window.setTimeout(connect, 2000);
+      return;
+    }
+    ws.binaryType = 'arraybuffer';
+
+    ws.onopen = function () {
+      send({ t: 'hello', k: token, q: settings.q, s: settings.s });
+    };
+
+    ws.onmessage = function (ev) {
+      if (typeof ev.data === 'string') {
+        var m;
+        try { m = JSON.parse(ev.data); } catch (e) { return; }
+        if (m.t === 'info') {
+          connected = true;
+          setStatus('');
+          if (typeof m.q === 'number') { settings.q = m.q; }
+          if (m.s === 1 || m.s === 2) { settings.s = m.s; }
+          if (m.o === 'portrait' || m.o === 'landscape') { orientation = m.o; }
+          renderPanel();
+        } else if (m.t === 'err') {
+          setStatus(m.msg);
+        }
+        return;
+      }
+      showFrame(ev.data);
+    };
+
+    ws.onclose = function () {
+      ws = null;
+      if (connected) { setStatus('Connection lost. Reconnecting…'); }
+      connected = false;
+      window.setTimeout(connect, 1500);
+    };
+
+    ws.onerror = function () { /* onclose reconnects */ };
+  }
+
+  // One frame at a time: the ack goes out only after the image loaded,
+  // so the Mac never sends faster than the iPad can show.
+  function showFrame(buffer) {
+    var blob = new Blob([new Uint8Array(buffer)], { type: 'image/jpeg' });
+    var url = window.URL.createObjectURL(blob);
+    var previous = currentURL;
+    currentURL = url;
+    lastFrameSize = buffer.byteLength;
+    img.onload = function () {
+      if (previous) { window.URL.revokeObjectURL(previous); }
+      frameCount++;
+      byteCount += lastFrameSize;
+      send({ t: 'ack' });
+    };
+    img.onerror = function () {
+      if (previous) { window.URL.revokeObjectURL(previous); }
+      send({ t: 'ack' });
+    };
+    img.src = url;
+  }
+
+  // ---------- coordinates ----------
+  // The image uses object-fit: contain, so compute the visible area without the black bars.
+  function imageRect() {
+    var W = window.innerWidth, H = window.innerHeight;
+    var iw = img.naturalWidth || 4, ih = img.naturalHeight || 3;
+    var s = Math.min(W / iw, H / ih);
+    var dw = iw * s, dh = ih * s;
+    return { x: (W - dw) / 2, y: (H - dh) / 2, w: dw, h: dh };
+  }
+
+  function norm(cx, cy, clamp) {
+    var r = imageRect();
+    var x = (cx - r.x) / r.w, y = (cy - r.y) / r.h;
+    if (clamp) {
+      x = Math.max(0, Math.min(1, x));
+      y = Math.max(0, Math.min(1, y));
+    } else if (x < 0 || x > 1 || y < 0 || y > 1) {
+      return null;
+    }
+    return { x: x, y: y };
+  }
+
+  // ---------- gestures ----------
+  var LONG_PRESS_MS = 550;
+  var MOVE_TOLERANCE = 10;
+  var mode = null; // null | 'pending' | 'drag' | 'scroll' | 'long' | 'none'
+  var startX = 0, startY = 0, lastX = 0, lastY = 0;
+  var longTimer = null;
+  var scrollX = 0, scrollY = 0;
+  var pendingMove = null, pendingScroll = null;
+  var rafQueued = false;
+
+  function inPanel(el) {
+    while (el) {
+      if (el === panel) { return true; }
+      el = el.parentNode;
+    }
+    return false;
+  }
+
+  function centroid(touches) {
+    var x = 0, y = 0, i;
+    for (i = 0; i < touches.length; i++) { x += touches[i].clientX; y += touches[i].clientY; }
+    return { x: x / touches.length, y: y / touches.length };
+  }
+
+  function scheduleFlush() {
+    if (rafQueued) { return; }
+    rafQueued = true;
+    window.requestAnimationFrame(flush);
+  }
+
+  function flush() {
+    rafQueued = false;
+    if (pendingMove) {
+      send({ t: 'move', x: pendingMove.x, y: pendingMove.y });
+      pendingMove = null;
+    }
+    if (pendingScroll) {
+      send({ t: 'scroll', x: pendingScroll.x, y: pendingScroll.y, dx: pendingScroll.dx, dy: pendingScroll.dy });
+      pendingScroll = null;
+    }
+  }
+
+  function endDrag() {
+    if (mode === 'drag') {
+      flush();
+      var p = norm(lastX, lastY, true);
+      send({ t: 'up', x: p.x, y: p.y });
+    }
+  }
+
+  function cancelSingle() {
+    window.clearTimeout(longTimer);
+    endDrag();
+  }
+
+  document.addEventListener('touchstart', function (e) {
+    if (inPanel(e.target)) { return; }
+    e.preventDefault();
+    var n = e.touches.length;
+
+    if (n >= 3) {
+      cancelSingle();
+      mode = 'none';
+      togglePanel();
+      return;
+    }
+    if (n === 2) {
+      cancelSingle();
+      mode = 'scroll';
+      var c = centroid(e.touches);
+      scrollX = c.x; scrollY = c.y;
+      return;
+    }
+    if (n === 1) {
+      var t = e.touches[0];
+      startX = lastX = t.clientX;
+      startY = lastY = t.clientY;
+      mode = 'pending';
+      window.clearTimeout(longTimer);
+      longTimer = window.setTimeout(function () {
+        if (mode !== 'pending') { return; }
+        mode = 'long';
+        var p = norm(startX, startY, false);
+        if (p) { send({ t: 'rclick', x: p.x, y: p.y }); }
+      }, LONG_PRESS_MS);
+    }
+  }, false);
+
+  document.addEventListener('touchmove', function (e) {
+    if (inPanel(e.target)) { return; }
+    e.preventDefault();
+
+    if (mode === 'scroll') {
+      if (e.touches.length < 2) { return; }
+      var c = centroid(e.touches);
+      var r = imageRect();
+      var k = (settings.invert ? -1 : 1) * (img.naturalWidth ? (img.naturalWidth / settings.s) / r.w : 1);
+      var dx = (c.x - scrollX) * k, dy = (c.y - scrollY) * k;
+      scrollX = c.x; scrollY = c.y;
+      var p = norm(c.x, c.y, true);
+      if (!pendingScroll) { pendingScroll = { x: p.x, y: p.y, dx: 0, dy: 0 }; }
+      pendingScroll.x = p.x; pendingScroll.y = p.y;
+      pendingScroll.dx += dx; pendingScroll.dy += dy;
+      scheduleFlush();
+      return;
+    }
+
+    if (e.touches.length !== 1) { return; }
+    var t = e.touches[0];
+    lastX = t.clientX; lastY = t.clientY;
+
+    if (mode === 'pending') {
+      var dist = Math.sqrt((lastX - startX) * (lastX - startX) + (lastY - startY) * (lastY - startY));
+      if (dist > MOVE_TOLERANCE) {
+        window.clearTimeout(longTimer);
+        var start = norm(startX, startY, false);
+        if (!start) { mode = 'none'; return; }
+        mode = 'drag';
+        send({ t: 'down', x: start.x, y: start.y });
+      }
+    }
+    if (mode === 'drag') {
+      pendingMove = norm(lastX, lastY, true);
+      scheduleFlush();
+    }
+  }, false);
+
+  function onTouchEnd(e) {
+    if (inPanel(e.target)) { return; }
+    e.preventDefault();
+    if (e.touches.length > 0) { return; } // fingers still down
+    window.clearTimeout(longTimer);
+    if (mode === 'pending') {
+      var p = norm(startX, startY, false);
+      if (p) { send({ t: 'click', x: p.x, y: p.y }); }
+    } else if (mode === 'drag') {
+      endDrag();
+    } else if (mode === 'scroll') {
+      flush();
+    }
+    mode = null;
+  }
+  document.addEventListener('touchend', onTouchEnd, false);
+  document.addEventListener('touchcancel', onTouchEnd, false);
+  document.addEventListener('gesturestart', function (e) { e.preventDefault(); }, false);
+
+  // ---------- panel ----------
+  function togglePanel() {
+    panel.style.display = panel.style.display === 'block' ? 'none' : 'block';
+    renderPanel();
+  }
+
+  function renderPanel() {
+    $('qVal').innerHTML = Math.round(settings.q * 100) + '%';
+    $('s1').className = settings.s === 1 ? 'on' : '';
+    $('s2').className = settings.s === 2 ? 'on' : '';
+    $('invert').className = settings.invert ? 'on' : '';
+    $('oL').className = orientation === 'landscape' ? 'on' : '';
+    $('oP').className = orientation === 'portrait' ? 'on' : '';
+  }
+
+  // The Mac owns the orientation (it is a property of the display), so it is not saved here.
+  function setOrientation(o) {
+    send({ t: 'cfg', o: o });
+  }
+
+  function pushConfig() {
+    save('q', settings.q);
+    save('s', settings.s);
+    send({ t: 'cfg', q: settings.q, s: settings.s });
+    renderPanel();
+  }
+
+  function onTap(id, fn) {
+    $(id).addEventListener('click', fn, false);
+  }
+
+  onTap('qDown', function () {
+    settings.q = Math.max(0.2, Math.round((settings.q - 0.1) * 10) / 10);
+    pushConfig();
+  });
+  onTap('qUp', function () {
+    settings.q = Math.min(0.9, Math.round((settings.q + 0.1) * 10) / 10);
+    pushConfig();
+  });
+  onTap('s1', function () { settings.s = 1; pushConfig(); });
+  onTap('s2', function () { settings.s = 2; pushConfig(); });
+  onTap('oL', function () { setOrientation('landscape'); });
+  onTap('oP', function () { setOrientation('portrait'); });
+  onTap('invert', function () {
+    settings.invert = !settings.invert;
+    save('invert', settings.invert ? '1' : '0');
+    renderPanel();
+  });
+  onTap('close', function () { panel.style.display = 'none'; });
+
+  window.setInterval(function () {
+    if (panel.style.display !== 'block') { frameCount = 0; byteCount = 0; return; }
+    var kb = frameCount ? Math.round(byteCount / frameCount / 1024) : 0;
+    $('stats').innerHTML = (connected ? 'Connected' : 'Disconnected') + ' · ' +
+      frameCount + ' fps · ' + kb + ' KB/frame · ' +
+      (img.naturalWidth || 0) + '×' + (img.naturalHeight || 0);
+    frameCount = 0; byteCount = 0;
+  }, 1000);
+
+  renderPanel();
+  connect();
+})();
+</script>
+</body>
+</html>

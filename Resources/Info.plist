@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>com.ipaddisplay</string>
+    <key>CFBundleName</key>
+    <string>IPadDisplay</string>
+    <key>CFBundleDisplayName</key>
+    <string>iPad Display</string>
+    <key>CFBundleExecutable</key>
+    <string>IPadDisplay</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>__VERSION__</string>
+    <key>CFBundleVersion</key>
+    <string>__VERSION__</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright (c) 2026 ChavePreta</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Sends the iPad display image and receives touches over Wi-Fi.</string>
+</dict>
+</plist>
